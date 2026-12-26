@@ -11,8 +11,8 @@ import (
 )
 
 type Participant struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
 	// Username is the Discord username (the unique @handle, unlike Name,
 	// which is the server nickname). Refreshed whenever they update their
 	// wishlist or set a gift, so the JSON shows who sent each gift. Never

@@ -131,6 +131,7 @@ func commands() []*discordgo.ApplicationCommand {
 			sub("recipient", "Remind me who I'm buying for"),
 			sub("gift", "Set your gift (replaces any earlier one); it's DMed to your recipient when the Secret Santa ends",
 				giftOpts...),
+			sub("preview", "See your gift the way your recipient will get it (only you see it)"),
 			sub("remove", "Organizer: remove someone before the draw",
 				usr("user", "Who to remove")),
 			sub("end", "Organizer: deliver everyone's gifts by DM and end this Secret Santa"),
@@ -195,6 +196,8 @@ func (b *Bot) onInteraction(s *discordgo.Session, i *discordgo.InteractionCreate
 			}
 		}
 		b.setGift(c, optStr("text"), atts)
+	case "preview":
+		b.preview(c)
 	case "remove":
 		b.remove(c, optUser("user"))
 	case "end":
@@ -695,8 +698,56 @@ func (b *Bot) setGift(c *ctx, text string, atts []*discordgo.MessageAttachment) 
 	if len(files) > 0 {
 		msg += fmt.Sprintf(" (%d image%s)", len(files), plural(len(files)))
 	}
-	msg += "\nI'll DM it to them, without your name, when the organizer ends the Secret Santa. Running `/santa gift` again replaces it."
+	msg += "\nI'll DM it to them, without your name, when the organizer ends the Secret Santa. Check it with `/santa preview`; running `/santa gift` again replaces it."
 	c.private(msg)
+}
+
+// preview shows the caller their saved gift exactly as it will be delivered,
+// images included, in replies only they can see.
+func (b *Bot) preview(c *ctx) {
+	var dir, text, recipient string
+	var files []string
+	err := b.store.View(func() error {
+		e, err := b.event(c.guild)
+		if err != nil {
+			return err
+		}
+		r, ok := e.Assignments[c.user.ID]
+		if !e.Drawn || !ok {
+			return userErr("You don't have a recipient yet. Names haven't been drawn, or you're not in this draw.")
+		}
+		me := e.People[c.user.ID]
+		if me.Gift == "" && len(me.Attachments) == 0 {
+			return userErr("You haven't set a gift yet. Set one with `/santa gift`.")
+		}
+		dir = filepath.Join(b.attachmentsDir, e.Key())
+		text, files, recipient = giftText(me.Gift), me.Attachments, e.People[r].Name
+		return nil
+	})
+	if err != nil {
+		c.fail(err)
+		return
+	}
+
+	c.deferReply(true) // uploading images can take longer than Discord's 3-second reply window
+	msg := fmt.Sprintf("👀 **Preview**: this is what **%s** will get", recipient)
+	if n := len(files); n > 0 {
+		msg += fmt.Sprintf(" (%d image%s)", n, plural(n))
+	}
+	// Fill in the placeholder first; otherwise Discord uses the first followup for it.
+	c.private(msg + ". Nothing has been sent to them.")
+	err = giftMessages(text, dir, files, func(content string, files []*discordgo.File) error {
+		_, err := c.s.FollowupMessageCreate(c.i.Interaction, true, &discordgo.WebhookParams{
+			Content:         content,
+			Files:           files,
+			Flags:           discordgo.MessageFlagsEphemeral,
+			AllowedMentions: &discordgo.MessageAllowedMentions{},
+		})
+		return err
+	})
+	if err != nil {
+		c.fail(fmt.Errorf("preview: %w", err))
+	}
 }
 
 func plural(n int) string {

@@ -41,6 +41,7 @@ One slash command, `/santa`, with everything as subcommands. Written in Go on
 | `/santa draw` | organizer | Draw names and DM each person who they're buying for |
 | `/santa recipient` | participant | Show your recipient again, plus their wishlist and the gift you've set (only you see it) |
 | `/santa gift [text] [image1] [image2] [image3]` | participant | Set your gift: a message, up to 3 images, or both. Running it again replaces the whole gift. Nothing is sent yet |
+| `/santa preview` | participant | Show your saved gift, images included, the way your recipient will get it (only you see it) |
 | `/santa remove @user` | organizer | Remove someone before the draw |
 | `/santa end` | organizer | DM every saved gift to its recipient (anonymously), then delete the round |
 

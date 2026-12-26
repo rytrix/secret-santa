@@ -33,7 +33,7 @@ const (
 	// MiB at various points; it now depends on the server). 8 MiB per attachment
 	// and per message stays under every limit it has had.
 	maxAttachmentBytes = 8 << 20
-	maxMessageBytes = 8 << 20
+	maxMessageBytes    = 8 << 20
 )
 
 var httpClient = &http.Client{Timeout: 60 * time.Second}
@@ -157,11 +157,29 @@ func batchAttachments(dir string, names []string) ([][]string, error) {
 	return batches, nil
 }
 
-// sendGift DMs text plus attachments to userID. The text goes with the first
-// batch of attachments; any further batches follow as extra messages. Attachments
-// are renamed gift-1.jpg, gift-2.png… so the Santa's own filenames (which can
-// contain names or dates) are never shown.
+// sendGift DMs text plus attachments to userID.
 func sendGift(s *discordgo.Session, userID, text, dir string, attachments []string) error {
+	ch, err := s.UserChannelCreate(userID)
+	if err != nil {
+		return err
+	}
+	return giftMessages(text, dir, attachments, func(content string, files []*discordgo.File) error {
+		_, err := s.ChannelMessageSendComplex(ch.ID, &discordgo.MessageSend{
+			Content:         content,
+			Files:           files,
+			AllowedMentions: &discordgo.MessageAllowedMentions{},
+		})
+		return err
+	})
+}
+
+// giftMessages builds the messages that make up a gift and passes each to send
+// in order, stopping at the first error. Delivery and /santa preview both use
+// it, so the preview matches what the recipient gets. The text goes with the
+// first batch of attachments; any further batches follow as extra messages.
+// Attachments are renamed gift-1.jpg, gift-2.png… so the Santa's own filenames
+// (which can contain names or dates) are never shown.
+func giftMessages(text, dir string, attachments []string, send func(content string, files []*discordgo.File) error) error {
 	batches, err := batchAttachments(dir, attachments)
 	if err != nil {
 		return err
@@ -169,17 +187,14 @@ func sendGift(s *discordgo.Session, userID, text, dir string, attachments []stri
 	if len(batches) == 0 {
 		batches = [][]string{nil} // text only
 	}
-	ch, err := s.UserChannelCreate(userID)
-	if err != nil {
-		return err
-	}
 	num := 0
 	for k, batch := range batches {
-		msg := &discordgo.MessageSend{AllowedMentions: &discordgo.MessageAllowedMentions{}}
+		content := ""
 		if k == 0 {
-			msg.Content = text
+			content = text
 		}
 		var open []*os.File
+		var files []*discordgo.File
 		for _, name := range batch {
 			f, err := os.Open(filepath.Join(dir, name))
 			if err != nil {
@@ -189,13 +204,13 @@ func sendGift(s *discordgo.Session, userID, text, dir string, attachments []stri
 			open = append(open, f)
 			num++
 			ext := filepath.Ext(name)
-			msg.Files = append(msg.Files, &discordgo.File{
+			files = append(files, &discordgo.File{
 				Name:        fmt.Sprintf("gift-%d%s", num, ext),
 				ContentType: contentTypeOf(ext),
 				Reader:      f,
 			})
 		}
-		_, err := s.ChannelMessageSendComplex(ch.ID, msg)
+		err := send(content, files)
 		closeAll(open)
 		if err != nil {
 			return err
